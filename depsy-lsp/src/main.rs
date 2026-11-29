@@ -428,7 +428,13 @@ async fn run_scan(
         .collect();
 
     // Build queries: direct first, then transitive. Remember the split index.
-    let mut queries: Vec<VulnerabilityQuery> = dependencies
+    // A crate built from `path` or `git` is not the registry package OSV knows
+    // under that name.
+    let registry_deps: Vec<_> = dependencies
+        .iter()
+        .filter(|dep| !dep.local_source)
+        .collect();
+    let mut queries: Vec<VulnerabilityQuery> = registry_deps
         .iter()
         .map(|dep| {
             let key = VulnCacheKey::for_dependency(ecosystem, dep);
@@ -486,7 +492,7 @@ async fn run_scan(
     let mut direct_details: Vec<VulnerabilityReportEntry> = Vec::new();
     let mut transitive_details: Vec<TransitiveVulnerabilityReportEntry> = Vec::new();
 
-    for (dep, result) in dependencies.iter().zip(direct_results.iter()) {
+    for (dep, result) in registry_deps.iter().zip(direct_results.iter()) {
         for vuln in &result.vulnerabilities {
             if !vuln.severity.meets_threshold(&min_sev) {
                 continue;

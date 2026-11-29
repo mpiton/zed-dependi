@@ -318,7 +318,6 @@ fn line_range_position(haystack: &[TextRange], needle: TextRange) -> Option<usiz
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::inlay_hints::is_local;
 
     #[test]
     fn test_simple_dependency() {
@@ -626,7 +625,7 @@ version = "0.12"
         let content = "[dependencies]\nmy-crate = { version = \"*\", path = \"../my-crate\" }\n";
         let deps = CargoParser::new().parse(content);
         assert_eq!(deps.len(), 1);
-        assert!(is_local(&deps[0]), "path dependency sent to the registry");
+        assert!(deps[0].is_local(), "path dependency sent to the registry");
         assert_eq!(span_text(content, &deps[0].version_span), "*");
     }
 
@@ -636,7 +635,7 @@ version = "0.12"
         let content = "[dependencies]\nmy-crate = { path = \"crates/my-crate\" }\n";
         let deps = CargoParser::new().parse(content);
         assert_eq!(deps.len(), 1, "path-only dependency dropped by the parser");
-        assert!(is_local(&deps[0]));
+        assert!(deps[0].is_local());
         // The hint has no version literal to sit on, so it anchors on the path.
         assert_eq!(span_text(content, &deps[0].version_span), "crates/my-crate");
     }
@@ -653,7 +652,34 @@ path = "../sub-table"
 "#;
         let deps = CargoParser::new().parse(content);
         assert_eq!(deps.len(), 3);
-        assert!(deps.iter().all(is_local));
+        // `is_local` alone would also pass on the URL and the `../` path.
+        assert!(deps.iter().all(|dep| dep.local_source));
+
+        let with_version = deps.iter().find(|d| d.name == "with-version").unwrap();
+        assert_eq!(span_text(content, &with_version.version_span), "1.0");
+        let git_only = deps.iter().find(|d| d.name == "git-only").unwrap();
+        assert_eq!(
+            span_text(content, &git_only.version_span),
+            "https://example.com/b.git"
+        );
+        let sub_table = deps.iter().find(|d| d.name == "sub-table").unwrap();
+        assert_eq!(sub_table.version_span.line, 6);
+        assert_eq!(span_text(content, &sub_table.version_span), "../sub-table");
+    }
+
+    #[test]
+    fn test_renamed_path_dependency_is_named_after_its_package() {
+        let content =
+            "[dependencies]\nalias = { package = \"real-name\", path = \"crates/real-name\" }\n";
+        let deps = CargoParser::new().parse(content);
+        assert_eq!(deps.len(), 1);
+        assert!(deps[0].local_source);
+        assert_eq!(deps[0].name, "real-name");
+        assert_eq!(span_text(content, &deps[0].name_span), "real-name");
+        assert_eq!(
+            span_text(content, &deps[0].version_span),
+            "crates/real-name"
+        );
     }
 
     #[test]
@@ -661,6 +687,6 @@ path = "../sub-table"
         let content = "[dependencies]\nserde = { version = \"1.0\", features = [\"derive\"] }\n";
         let deps = CargoParser::new().parse(content);
         assert_eq!(deps.len(), 1);
-        assert!(!is_local(&deps[0]));
+        assert!(!deps[0].is_local());
     }
 }

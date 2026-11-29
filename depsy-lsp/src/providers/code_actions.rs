@@ -20,7 +20,7 @@ use crate::cache::ReadCache;
 use crate::file_types::FileType;
 use crate::parsers::Dependency;
 use crate::parsers::npm_lock::npm_spec_range;
-use crate::providers::inlay_hints::{VersionStatus, compare_versions, is_local};
+use crate::providers::inlay_hints::{VersionStatus, compare_versions};
 use crate::providers::version_edit::render_version_update;
 
 /// Classification of a semantic-version bump.
@@ -244,7 +244,7 @@ async fn create_update_action(
     cache_key_fn: impl Fn(&str) -> String,
 ) -> Option<CodeActionOrCommand> {
     // Cached data under this name describes a registry package, not the local one.
-    if is_local(dep) {
+    if dep.is_local() {
         return None;
     }
     let dep_name = &*dep.name;
@@ -343,6 +343,13 @@ async fn create_update_all_action(
     // number of `spawn_blocking` SQLite jobs (which are not cancelable). Tag each
     // future with its index so we can stitch results back to the right Dependency.
     const PREFETCH_CONCURRENCY: usize = 8;
+    // A local dependency has no registry version to update to, so its cache
+    // entry is not read at all.
+    let dependencies: Vec<&Dependency> = dependencies
+        .iter()
+        .copied()
+        .filter(|dep| !dep.is_local())
+        .collect();
     let cache_keys: Vec<String> = dependencies
         .iter()
         .map(|dep| cache_key_fn(&dep.name))
@@ -363,7 +370,7 @@ async fn create_update_all_action(
     // on purpose: a bulk update must not collapse them onto one version.
     let mut catalog_pins: hashbrown::HashMap<String, usize> = hashbrown::HashMap::new();
     if crate::file_types::is_pnpm_workspace(uri) {
-        for dep in dependencies {
+        for dep in &dependencies {
             *catalog_pins.entry_ref(dep.name.as_str()).or_default() += 1;
         }
     }
@@ -373,7 +380,7 @@ async fn create_update_all_action(
         let Some(version_info) = version_info else {
             continue;
         };
-        if catalog_pins.get(dep.name.as_str()).is_some_and(|n| *n > 1) || is_local(dep) {
+        if catalog_pins.get(dep.name.as_str()).is_some_and(|n| *n > 1) {
             continue;
         }
         if let VersionStatus::UpdateAvailable(new_version) =

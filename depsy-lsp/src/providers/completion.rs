@@ -14,7 +14,6 @@ use tower_lsp::lsp_types::*;
 
 use crate::cache::ReadCache;
 use crate::parsers::Dependency;
-use crate::providers::inlay_hints::is_local;
 
 /// Returns an <code>[fmt::Display] + [fmt::Debug]</code> implementation
 /// which formats a release date as a human-readable age string.
@@ -108,7 +107,7 @@ pub async fn get_completions(
         .iter()
         .find(|d| d.version_span.contains_lsp_position(&position))?;
     // Registry versions make no sense on a path or git source.
-    if is_local(dep) {
+    if dep.is_local() {
         return None;
     }
 
@@ -398,6 +397,35 @@ mod tests {
         let position = Position {
             line: 5,
             character: 0, // At the start, not in version
+        };
+
+        let completions =
+            get_completions(&deps, position, &cache, |name| format!("test:{name}")).await;
+
+        assert!(completions.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_no_completions_for_local_source() {
+        // Another manifest can cache a registry crate of the same name.
+        let cache = MemoryCache::new();
+        cache
+            .insert(
+                "test:foo".to_string(),
+                VersionInfo {
+                    latest: Some("2.0.0".to_string()),
+                    versions: vec!["2.0.0".to_string()],
+                    ..Default::default()
+                },
+            )
+            .await;
+        let deps = vec![Dependency {
+            local_source: true,
+            ..create_test_dependency("foo", "1.0.0", 5)
+        }];
+        let position = Position {
+            line: 5,
+            character: deps[0].version_span.line_start + 1,
         };
 
         let completions =

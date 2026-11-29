@@ -669,6 +669,34 @@ async fn scan_osv_queries(manifest: &std::path::Path) -> Vec<(String, String)> {
     queried
 }
 
+/// A crate built from `path` or `git` is not the crates.io package of that name.
+#[tokio::test]
+async fn test_scan_keeps_cargo_path_and_git_dependencies_out_of_osv_queries() {
+    let tmp = tempfile::tempdir().expect("failed to create temp dir");
+    let manifest_path = tmp.path().join("Cargo.toml");
+    std::fs::write(
+        &manifest_path,
+        r#"[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+serde = "1.0.200"
+my-crate = { version = "0.1.0", path = "../my-crate" }
+my-fork = { git = "https://example.com/my-fork.git" }
+"#,
+    )
+    .expect("failed to write Cargo.toml");
+
+    let queried: Vec<String> = scan_osv_queries(&manifest_path)
+        .await
+        .into_iter()
+        .map(|(name, _version)| name)
+        .collect();
+
+    assert_eq!(queried, vec!["serde".to_string()]);
+}
+
 fn package_pair(name: &str, version: &str) -> (String, String) {
     (name.to_string(), version.to_string())
 }
