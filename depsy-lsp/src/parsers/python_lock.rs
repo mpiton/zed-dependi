@@ -1130,6 +1130,7 @@ version = "0.5.0"
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         };
         // PEP 503: "some.package" → "some-package" should match "Some-Package" → "some-package"
         let v = resolver.resolve_version(&dep, &graph);

@@ -612,6 +612,7 @@ fn parse_catalog_entry(line_number: u32, line: &str) -> Option<Dependency> {
         resolved_version: None,
         has_additional_version_constraints: false,
         catalog_spec: None,
+        local_source: false,
     })
 }
 
@@ -660,6 +661,7 @@ fn parse_flow_catalog_entry(
         resolved_version: None,
         has_additional_version_constraints: false,
         catalog_spec: None,
+        local_source: false,
     })
 }
 

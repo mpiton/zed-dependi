@@ -74,7 +74,7 @@ use crate::providers::code_actions::create_code_actions;
 use crate::providers::completion::{fmt_release_age, get_completions};
 use crate::providers::diagnostics::{PackageFilters, VulnSources, create_diagnostics};
 use crate::providers::document_links::create_document_links;
-use crate::providers::inlay_hints::{create_inlay_hint, is_local_dependency};
+use crate::providers::inlay_hints::create_inlay_hint;
 use crate::registries::cargo_sparse::CargoSparseRegistry;
 use crate::registries::crates_io::CratesIoRegistry;
 use crate::registries::go_proxy::GoProxyRegistry;
@@ -413,7 +413,7 @@ impl ProcessingContext {
         let ignored = ignored_packages(&self.config);
         let targets = dependencies
             .iter()
-            .filter(|dep| !is_package_ignored(&dep.name, &ignored))
+            .filter(|dep| !dep.is_local() && !is_package_ignored(&dep.name, &ignored))
             .map(|dep| FetchTarget::of(dep, file_type, &registries))
             .collect();
         let ctx = self.clone();
@@ -1080,6 +1080,11 @@ impl DepsyBackend {
         let mut direct_queries: Vec<VulnerabilityQuery> = Vec::new();
         let mut direct_query_keys: Vec<VulnCacheKey> = Vec::new();
         for dep in dependencies.iter() {
+            // A crate built from `path` or `git` is not the registry package OSV
+            // knows under that name.
+            if dep.local_source {
+                continue;
+            }
             let vuln_key = VulnCacheKey::for_dependency(ecosystem, dep);
             if vuln_cache.contains(&vuln_key) {
                 continue;
@@ -2095,7 +2100,7 @@ impl LanguageServer for DepsyBackend {
         // Drop the lock before async call
         drop(doc);
 
-        let content = if is_local_dependency(dep.declared_spec()) {
+        let content = if dep.is_local() {
             format_local_hover_content(dep_name, &doc_transitive_vulns)
         } else if is_package_ignored(dep_name, &ignored_packages(&self.config)) {
             // Never looked up, so registry data cached before the package was ignored can
@@ -2306,6 +2311,7 @@ mod tests {
             resolved_version: resolved.map(str::to_string),
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 
@@ -2708,6 +2714,54 @@ mod tests {
                 ))
                 .is_some()
         );
+    }
+
+    #[tokio::test]
+    async fn cargo_path_dependency_is_not_sent_to_osv() {
+        // Given a crate built from `path` next to a registry crate
+        let server = osv_server_flagging_1_2_5().await;
+        let (service, _socket) = tower_lsp::LspService::new(UninitializedServer);
+        let client = service.inner().0.clone();
+        let vuln_cache = Arc::new(VulnerabilityCache::new());
+        let local = Dependency {
+            local_source: true,
+            ..make_dep("my-crate", "0.1.0", None)
+        };
+        let ecosystem = FileType::Cargo.to_ecosystem();
+        let local_key = VulnCacheKey::for_dependency(ecosystem, &local);
+
+        // When the background vulnerability check runs
+        DepsyBackend::fetch_vulnerabilities_background(
+            vec![local, make_dep("serde", "1.0.0", None)],
+            FileType::Cargo,
+            Arc::new(OsvClient::with_endpoint(server.uri()).unwrap()),
+            Arc::clone(&vuln_cache),
+            client,
+            VulnBgContext::owning(
+                Arc::new(DashMap::new()),
+                Url::parse("file:///a/Cargo.toml").unwrap(),
+                None,
+            ),
+        )
+        .await;
+
+        // Then OSV is asked about the registry crate only, and nothing is stored for the local one
+        let requests = server.received_requests().await.unwrap();
+        let body: serde_json::Value = requests
+            .iter()
+            .find(|request| request.url.path() == "/querybatch")
+            .unwrap()
+            .body_json()
+            .unwrap();
+        let queried: Vec<&str> = body["queries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|query| query["package"]["name"].as_str())
+            .collect();
+        assert_eq!(queried, vec!["serde"]);
+        assert!(!vuln_cache.contains(&local_key));
+        assert!(vuln_cache.contains(&VulnCacheKey::new(ecosystem, "serde", "1.0.0")));
     }
 
     #[tokio::test]
@@ -3535,6 +3589,30 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hover_on_a_cargo_path_dependency_skips_the_registry() {
+        // Given a dependency with a plain version whose manifest names a `path` source
+        let registry = wiremock::MockServer::start().await;
+        let (service, _socket) = tower_lsp::LspService::new(DepsyBackend::in_memory);
+        let backend = service.inner();
+        use_npm_registry(backend, &registry).await;
+        let dep = Dependency {
+            local_source: true,
+            ..make_dep("my-crate", "1.0.0", None)
+        };
+
+        // When its version is hovered
+        let markdown = hover_markdown(backend, dep, Vec::new()).await;
+
+        // Then the hover says it is local, and the registry was never asked
+        assert_eq!(
+            markdown,
+            "## my-crate\n\nLocal dependency. Version info is not available for local packages."
+        );
+        let requests = registry.received_requests().await.unwrap_or_default();
+        assert!(requests.is_empty(), "unexpected lookups: {requests:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn hover_on_a_catalog_dependency_linked_locally_skips_the_registry() {
         // Given a pnpm catalog entry that points at a local package
         let registry = wiremock::MockServer::start().await;
@@ -4269,6 +4347,35 @@ mod tests {
                 .await
                 .is_none()
         );
+    }
+
+    #[tokio::test]
+    async fn opening_a_manifest_does_not_look_up_cargo_path_and_git_dependencies() {
+        // Given `path` and `git` crates that name a registry able to answer for them
+        let shared = Arc::new(HybridCache::in_memory());
+        let registry = sparse_registry_serving("1.0.0").await;
+        let (project, _socket) = cargo_project(
+            &shared,
+            serde_json::json!({ "corp": { "index_url": registry.uri() } }),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let uri = Url::from_file_path(dir.path().join("Cargo.toml")).unwrap();
+        let manifest = r#"[dependencies]
+serde = { version = "*", path = "../serde", registry = "corp" }
+my-fork = { git = "https://example.com/my-fork.git", registry = "corp" }
+"#;
+
+        // When the manifest is processed
+        project
+            .inner()
+            .create_processing_context()
+            .await
+            .process_document(&uri, manifest)
+            .await;
+
+        // Then the registry sees no request at all
+        assert_eq!(requested_paths(&registry).await, Vec::<String>::new());
     }
 
     #[tokio::test]

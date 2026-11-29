@@ -106,6 +106,10 @@ pub async fn get_completions(
     let dep = dependencies
         .iter()
         .find(|d| d.version_span.contains_lsp_position(&position))?;
+    // Registry versions make no sense on a path or git source.
+    if dep.is_local() {
+        return None;
+    }
 
     let cache_key = cache_key_fn(&dep.name);
     let version_info = cache.get_stale(&cache_key).await?;
@@ -207,6 +211,7 @@ mod tests {
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 
@@ -392,6 +397,35 @@ mod tests {
         let position = Position {
             line: 5,
             character: 0, // At the start, not in version
+        };
+
+        let completions =
+            get_completions(&deps, position, &cache, |name| format!("test:{name}")).await;
+
+        assert!(completions.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_no_completions_for_local_source() {
+        // Another manifest can cache a registry crate of the same name.
+        let cache = MemoryCache::new();
+        cache
+            .insert(
+                "test:foo".to_string(),
+                VersionInfo {
+                    latest: Some("2.0.0".to_string()),
+                    versions: vec!["2.0.0".to_string()],
+                    ..Default::default()
+                },
+            )
+            .await;
+        let deps = vec![Dependency {
+            local_source: true,
+            ..create_test_dependency("foo", "1.0.0", 5)
+        }];
+        let position = Position {
+            line: 5,
+            character: deps[0].version_span.line_start + 1,
         };
 
         let completions =

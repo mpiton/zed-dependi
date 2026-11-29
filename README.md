@@ -824,7 +824,7 @@ This can happen when:
 
 Check your network connection and verify the package exists on its registry.
 
-While a manifest is open, the language server periodically retries every failed lookup in the background, including packages the registry reports as missing. Refresh checks run every 10 seconds; repeated failures then back off from 10 seconds up to 30 minutes. The hint updates by itself once a lookup succeeds; closing and reopening the file is not needed. To stop the background retries for a package that will never resolve, such as a private one, add it to `ignore`.
+While a manifest is open, the language server periodically retries every failed lookup in the background, including packages the registry reports as missing. Refresh checks run every 10 seconds; repeated failures then back off from 10 seconds up to 30 minutes. The hint updates by itself once a lookup succeeds; closing and reopening the file is not needed. To stop the background retries for a package that will never resolve, such as a private one, add it to `ignore`. A Cargo dependency declared with `path` or `git` is never looked up and shows `→ Local`, so it needs no `ignore` entry.
 
 ### Can I see outdated packages without inlay hints?
 

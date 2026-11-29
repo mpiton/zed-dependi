@@ -5,7 +5,8 @@
 //! [`tower_lsp::lsp_types::DocumentLink`] whose target URL points to the
 //! package page on the appropriate registry (crates.io, npm, PyPI, etc.).
 //! Dependencies from alternative/private registries are skipped because their
-//! registry URL is not reliably known.
+//! registry URL is not reliably known, and local dependencies because they have
+//! no registry page.
 
 use tower_lsp::lsp_types::{DocumentLink, Position, Range, Url};
 
@@ -29,7 +30,8 @@ pub fn create_document_links(deps: &[Dependency], file_type: &FileType) -> Vec<D
     deps.iter()
         .filter_map(|dep| {
             // Skip deps from alternative registries (e.g., private Cargo registries)
-            if dep.registry.is_some() {
+            // and local ones, which have no page on the default registry
+            if dep.registry.is_some() || dep.is_local() {
                 return None;
             }
             let dep_name = &*dep.name;
@@ -86,6 +88,7 @@ mod tests {
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 
@@ -112,6 +115,16 @@ mod tests {
             links[0].target.as_ref().unwrap().as_str(),
             "https://crates.io/crates/serde"
         );
+    }
+
+    #[test]
+    fn test_no_link_for_local_source() {
+        let deps = vec![Dependency {
+            local_source: true,
+            ..make_dep("my-crate", 1, 0, 8)
+        }];
+        let links = create_document_links(&deps, &FileType::Cargo);
+        assert!(links.is_empty());
     }
 
     #[test]

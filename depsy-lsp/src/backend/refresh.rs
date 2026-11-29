@@ -29,7 +29,6 @@ use crate::config::is_package_ignored;
 use crate::file_types::FileType;
 use crate::parsers::Dependency;
 use crate::parsers::lockfile_graph::LockfileGraph;
-use crate::providers::inlay_hints::is_local_dependency;
 use crate::vulnerabilities::cache::VulnCacheKey;
 use crate::vulnerabilities::npm_alias_package;
 
@@ -112,10 +111,7 @@ impl ProcessingContext {
                 // than the one this pass would fetch.
                 let is_renamed = npm_alias_package(doc.file_type.to_ecosystem(), dep)
                     .is_some_and(|package| package != &*dep.name);
-                if is_local_dependency(dep.declared_spec())
-                    || is_renamed
-                    || is_package_ignored(&dep.name, &ignored)
-                {
+                if dep.is_local() || is_renamed || is_package_ignored(&dep.name, &ignored) {
                     continue;
                 }
                 targets
@@ -213,12 +209,15 @@ impl ProcessingContext {
     }
 
     /// Whether a dependency of `dependencies` has no live OSV result.
+    ///
+    /// A `local_source` dependency is never sent to OSV, so it never has one.
     fn lacks_osv_result(&self, dependencies: &[Dependency], file_type: FileType) -> bool {
         let ecosystem = file_type.to_ecosystem();
         dependencies.iter().any(|dep| {
-            !self
-                .vuln_cache
-                .contains(&VulnCacheKey::for_dependency(ecosystem, dep))
+            !dep.local_source
+                && !self
+                    .vuln_cache
+                    .contains(&VulnCacheKey::for_dependency(ecosystem, dep))
         })
     }
 
@@ -649,6 +648,58 @@ mod tests {
         // Then the registry sees no request at all
         assert_eq!(refreshed, 0);
         assert!(registry.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dependency_with_a_local_source_is_not_refreshed() {
+        // Given a dependency with a plain version whose manifest names a `path` source
+        let registry = MockServer::start().await;
+        let (service, _socket) = LspService::new(DepsyBackend::in_memory);
+        let backend = service.inner();
+        use_npm_registry(backend, &registry).await;
+        let ctx = backend.create_processing_context().await;
+        open_document(
+            backend,
+            &manifest_uri("path-source"),
+            vec![Dependency {
+                local_source: true,
+                ..make_dep("my-crate", "1.0.0", None)
+            }],
+        );
+
+        // When the open documents are refreshed
+        let refreshed = ctx
+            .refresh_open_documents(&mut RefreshState::default())
+            .await;
+
+        // Then the registry sees no request at all
+        assert_eq!(refreshed, 0);
+        assert!(registry.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn local_source_dependency_never_lacks_an_osv_result() {
+        // Given a crate built from `path`, which OSV is never asked about, and a registry crate
+        let (service, _socket) = LspService::new(DepsyBackend::in_memory);
+        let ctx = service.inner().create_processing_context().await;
+        let registry_dep = make_dep("serde", "1.0.0", None);
+        let dependencies = vec![
+            Dependency {
+                local_source: true,
+                ..make_dep("my-crate", "0.1.0", None)
+            },
+            registry_dep.clone(),
+        ];
+        assert!(ctx.lacks_osv_result(&dependencies, FileType::Cargo));
+
+        // When the registry crate gets its OSV result
+        ctx.vuln_cache.insert(
+            VulnCacheKey::for_dependency(FileType::Cargo.to_ecosystem(), &registry_dep),
+            crate::vulnerabilities::osv::QueryResult::default(),
+        );
+
+        // Then the document has every result it can get, so no rescan is due
+        assert!(!ctx.lacks_osv_result(&dependencies, FileType::Cargo));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -174,7 +174,11 @@ Path dependencies show `→ Local` hint (no registry lookup).
 my-crate = { git = "https://github.com/user/repo" }
 ```
 
-Git dependencies show `→ Git` hint (no registry lookup).
+Git dependencies show `→ Local` hint (no registry lookup).
+
+A `path` or `git` dependency that also sets `version`, such as
+`my-crate = { version = "0.3", path = "../my-crate" }`, is still treated as
+local: no crates.io lookup, update action or version completion.
 
 ### Alternative Registry Dependencies
 

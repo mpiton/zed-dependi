@@ -15,8 +15,7 @@
 //! 7. **Unknown** — `? Unknown` (registry unreachable, package not found, etc.).
 //!
 //! Pure helper functions
-//! [`crate::providers::inlay_hints::is_local_dependency`],
-//! [`crate::providers::inlay_hints::compare_versions`], and
+//! [`crate::providers::inlay_hints::compare_versions`] and
 //! [`crate::providers::inlay_hints::normalize_version`] are public so other
 //! providers and tests can reuse them.
 
@@ -84,6 +83,7 @@ pub enum VersionStatus {
 ///     dev: false, optional: false, registry: None, resolved_version: None,
 ///     has_additional_version_constraints: false,
 ///     catalog_spec: None,
+///     local_source: false,
 /// };
 /// let info = VersionInfo { latest: Some("1.0.0".to_string()), ..Default::default() };
 /// let hint = create_inlay_hint(&dep, Some(&info), FileType::Cargo, DeprecatedFilter::default(), true).unwrap();
@@ -180,7 +180,7 @@ fn create_hint_label_and_tooltip(
     }
 
     // Handle local dependencies first (highest priority - no registry lookup needed)
-    if is_local_dependency(dep.declared_spec()) {
+    if dep.is_local() {
         let tooltip = format!(
             "**Local Dependency**\n\n\
             \"{dep_name}\" is a local/path dependency.\n\n\
@@ -451,57 +451,6 @@ fn fmt_yanked_tooltip(
     })
 }
 
-/// Returns `true` when `version` names no registry package.
-///
-/// That is a local path, git repository, or URL source rather than a registry
-/// version string. Hover, inlay hints, diagnostics and the background refresh
-/// all use this to decide whether a dependency has a registry package.
-///
-/// The following prefixes are recognised as local/non-registry sources:
-/// `./`, `../`, `/`, `file:`, `git+`, `git@`, `git:`, `https://`, `http://`,
-/// `github:`, `gitlab:`, `bitbucket:`, `workspace:`, `link:`, `portal:`.
-///
-/// An `npm:` spec is not local: it names a registry package, either another one
-/// (`npm:other@1`, an alias) or a tag or range of the declared one (`npm:latest`).
-///
-/// # Examples
-///
-/// ```
-/// use depsy_lsp::providers::inlay_hints::is_local_dependency;
-/// assert!(is_local_dependency("git+https://example.com/foo.git"));
-/// assert!(is_local_dependency("./my-lib"));
-/// assert!(is_local_dependency("../shared"));
-/// assert!(is_local_dependency("workspace:*"));
-/// assert!(is_local_dependency("file:./local-pkg"));
-/// assert!(!is_local_dependency("1.2.3"));
-/// assert!(!is_local_dependency("^1.0.0"));
-/// assert!(!is_local_dependency("latest"));
-/// assert!(!is_local_dependency("npm:latest"));
-/// ```
-pub fn is_local_dependency(version: &str) -> bool {
-    // Path-based dependencies
-    version.starts_with("./")
-        || version.starts_with("../")
-        || version.starts_with('/')
-        // File protocol (npm uses "file:" not "file://")
-        || version.starts_with("file:")
-        // Git dependencies
-        || version.starts_with("git+")
-        || version.starts_with("git@")
-        || version.starts_with("git:")
-        // URL-based (git repos)
-        || version.starts_with("https://")
-        || version.starts_with("http://")
-        // Platform shortcuts (npm/yarn)
-        || version.starts_with("github:")
-        || version.starts_with("gitlab:")
-        || version.starts_with("bitbucket:")
-        // Yarn/pnpm workspace protocols
-        || version.starts_with("workspace:")
-        || version.starts_with("link:")
-        || version.starts_with("portal:")
-}
-
 /// Strip PEP 440 pre-release suffixes from a version string
 /// Examples: "4.0a" → "4.0", "4.0a1" → "4.0", "4.0.0b2" → "4.0.0", "4.0rc1" → "4.0"
 fn strip_python_prerelease(version: &str) -> String {
@@ -765,7 +714,7 @@ mod tests {
     use super::*;
     use crate::config::DeprecatedConfig;
     use crate::file_types::FileType;
-    use crate::parsers::Span;
+    use crate::parsers::{Span, is_local_dependency};
     use crate::registries::Vulnerability;
 
     fn make_version_info(latest: &str) -> VersionInfo {
@@ -805,6 +754,7 @@ mod tests {
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 
@@ -1751,6 +1701,31 @@ mod tests {
     }
 
     #[test]
+    fn test_local_source_hint_ignores_the_cached_registry_version() {
+        // Another manifest can cache a registry crate of the same name.
+        let dep = Dependency {
+            local_source: true,
+            ..make_test_dep("foo", "1.0.0")
+        };
+        let info = VersionInfo {
+            latest: Some("2.0.0".to_string()),
+            ..Default::default()
+        };
+
+        let hint = create_inlay_hint(
+            &dep,
+            Some(&info),
+            FileType::Cargo,
+            DeprecatedFilter::default(),
+        );
+
+        match hint.label {
+            InlayHintLabel::String(label) => assert!(label.contains("Local"), "got: {label}"),
+            _ => panic!("Expected string label"),
+        }
+    }
+
+    #[test]
     fn test_unknown_status_local_dependency() {
         let dep = make_test_dep("my-local-lib", "./my-local-lib");
         let hint = create_inlay_hint(&dep, None, FileType::Cargo, DeprecatedFilter::default());
@@ -1833,6 +1808,7 @@ mod tests {
             resolved_version: Some(resolved.to_string()),
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 

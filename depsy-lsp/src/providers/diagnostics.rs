@@ -27,7 +27,7 @@ use crate::cache::ReadCache;
 use crate::config::DeprecatedFilter;
 use crate::file_types::FileType;
 use crate::parsers::Dependency;
-use crate::providers::inlay_hints::{VersionStatus, compare_versions, is_local_dependency};
+use crate::providers::inlay_hints::{VersionStatus, compare_versions};
 use crate::registries::{TransitiveVuln, VersionInfo, Vulnerability, VulnerabilitySeverity};
 use crate::utils::fmt_truncate_string;
 use crate::vulnerabilities::cache::VulnerabilityCache;
@@ -95,8 +95,16 @@ pub async fn create_diagnostics(
 
         // Show informational diagnostic for local/path dependencies. An `npm:` spec
         // names a registry package, so it continues below.
-        if is_local_dependency(dep.declared_spec()) {
-            diagnostics.push(create_local_dependency_diagnostic(dep));
+        if dep.is_local() {
+            // No registry data applies, but the lockfile still attributes the
+            // vulnerable crates it pulls in to this line.
+            let transitive =
+                reported_transitive_vulns(dep, &vulns, min_severity.as_ref(), &filters);
+            diagnostics.push(if transitive.is_empty() {
+                create_local_dependency_diagnostic(dep)
+            } else {
+                create_vulnerability_summary_diagnostic(dep, &[], &transitive)
+            });
             continue;
         }
 
@@ -157,26 +165,8 @@ pub async fn create_diagnostics(
                     })
                     .collect();
 
-                let filtered_transitive: Vec<&TransitiveVuln> = vulns
-                    .transitive
-                    .get(&dep.name)
-                    .map(|v| {
-                        v.iter()
-                            .filter(|t| {
-                                !(t.vulnerability.unmaintained
-                                    && filters.deprecated.hides(&t.package_name))
-                            })
-                            .filter(|t| {
-                                min_severity
-                                    .as_ref()
-                                    .map(|min| {
-                                        meets_severity_threshold(&t.vulnerability.severity, min)
-                                    })
-                                    .unwrap_or(true)
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let filtered_transitive =
+                    reported_transitive_vulns(dep, &vulns, min_severity.as_ref(), &filters);
 
                 if !filtered_vulns.is_empty() || !filtered_transitive.is_empty() {
                     diagnostics.push(create_vulnerability_summary_diagnostic(
@@ -190,6 +180,34 @@ pub async fn create_diagnostics(
     }
 
     diagnostics
+}
+
+/// Lists the transitive findings of `dep` that the user's filters let through.
+///
+/// Drops an unmaintained advisory on a package whose deprecation is hidden, and
+/// any finding below `min_severity`.
+fn reported_transitive_vulns<'a>(
+    dep: &Dependency,
+    vulns: &VulnSources<'a>,
+    min_severity: Option<&VulnerabilitySeverity>,
+    filters: &PackageFilters<'_>,
+) -> Vec<&'a TransitiveVuln> {
+    vulns
+        .transitive
+        .get(&dep.name)
+        .map(|found| {
+            found
+                .iter()
+                .filter(|t| {
+                    !(t.vulnerability.unmaintained && filters.deprecated.hides(&t.package_name))
+                })
+                .filter(|t| {
+                    min_severity
+                        .is_none_or(|min| meets_severity_threshold(&t.vulnerability.severity, min))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Check if a vulnerability severity meets the minimum threshold
@@ -802,6 +820,7 @@ mod tests {
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 
@@ -1330,6 +1349,87 @@ mod tests {
         assert_eq!(diagnostics.len(), 1);
         assert!(diagnostics[0].message.contains("Local"));
         assert_eq!(diagnostics[0].severity, Some(DiagnosticSeverity::HINT));
+    }
+
+    #[tokio::test]
+    async fn test_local_source_dependency_ignores_the_cached_registry_version() {
+        // Another manifest can cache a registry crate of the same name.
+        let deps = vec![Dependency {
+            local_source: true,
+            ..create_test_dependency("foo", "1.0.0", 5)
+        }];
+        let cache = MemoryCache::new();
+        cache
+            .insert(
+                "test:foo".to_string(),
+                VersionInfo {
+                    latest: Some("2.0.0".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+        let diagnostics = create_diagnostics(
+            &deps,
+            &cache,
+            |name| format!("test:{name}"),
+            None,
+            FileType::Cargo,
+            VulnSources {
+                osv_results: &VulnerabilityCache::with_ttl(3600),
+                transitive: &hashbrown::HashMap::new(),
+            },
+            PackageFilters::default(),
+        )
+        .await;
+
+        assert_eq!(diagnostics.len(), 1);
+        assert!(diagnostics[0].message.contains("Local"));
+        assert_eq!(diagnostics[0].severity, Some(DiagnosticSeverity::HINT));
+    }
+
+    #[tokio::test]
+    async fn test_local_source_dependency_keeps_its_transitive_vulns() {
+        let deps = vec![Dependency {
+            local_source: true,
+            ..create_test_dependency("foo", "0.3", 5)
+        }];
+        let doc_transitives = hashbrown::HashMap::from([(
+            "foo".to_string(),
+            vec![TransitiveVuln {
+                package_name: "scheduler".into(),
+                package_version: "1.2.3".into(),
+                vulnerability: Vulnerability {
+                    id: "CVE-1".into(),
+                    severity: VulnerabilitySeverity::High,
+                    description: "desc".into(),
+                    url: None,
+                    unmaintained: false,
+                },
+            }],
+        )]);
+
+        let diagnostics = create_diagnostics(
+            &deps,
+            &MemoryCache::new(),
+            |name| format!("test:{name}"),
+            None,
+            FileType::Cargo,
+            VulnSources {
+                osv_results: &VulnerabilityCache::with_ttl(3600),
+                transitive: &doc_transitives,
+            },
+            PackageFilters::default(),
+        )
+        .await;
+
+        assert_eq!(diagnostics.len(), 1);
+        assert!(
+            diagnostics[0].message.contains("scheduler@1.2.3"),
+            "got: {}",
+            diagnostics[0].message
+        );
+        assert_eq!(diagnostics[0].severity, Some(DiagnosticSeverity::ERROR));
     }
 
     #[tokio::test]

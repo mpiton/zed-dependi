@@ -614,6 +614,7 @@ version = "1.0.0"
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         };
         // Root package's dependency string `"multi 1.0.0"` should override
         // the first-wins `"2.0.0"` from the graph order.
@@ -644,6 +645,7 @@ version = "1.0.0"
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 
@@ -767,6 +769,7 @@ version = "5.5.5"
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         };
         assert_eq!(
             resolver.resolve_version(&dep, &graph),

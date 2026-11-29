@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A Cargo dependency declared with `path` or `git` is now treated as local
+  ([#441](https://github.com/mpiton/zed-depsy/issues/441)). It gets the
+  `→ Local` hint and hover, and is no longer looked up on crates.io or sent to
+  OSV.dev, so an unpublished crate such as
+  `my-crate = { version = "*", path = "../my-crate" }` no longer logs
+  `Failed to fetch version info ... 404 Not Found` and does not need an
+  `ignore` entry. A dependency with only `path` or `git` used to get no hint at
+  all. A `path` or `git` dependency that also sets `version` no longer shows the
+  crates.io version, and gets no update action, version completion or crates.io
+  link. `depsy-lsp scan` leaves these crates out of its OSV.dev queries too.
+  Vulnerable crates that such a dependency pulls in through `Cargo.lock` are
+  still reported on its line.
+
 ### Fixed
 
 - Setting `inlay_hints.show_up_to_date` to `false` now hides the `✓` inlay hint

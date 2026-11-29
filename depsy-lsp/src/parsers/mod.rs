@@ -38,10 +38,14 @@ pub struct Dependency {
     /// field preserves the raw placeholder text so the code-action layer can
     /// detect and skip the "update version" quick-fix.  The resolved value is
     /// available via [`Self::effective_version`].
+    ///
+    /// A Cargo dependency with a `path` or `git` source and no `version` key
+    /// holds that path or URL here, so it is not a version requirement. Check
+    /// [`Self::is_local`] before reading this field as one.
     pub version: String,
     /// Source span covering the package name token (inner text, no quotes).
     pub name_span: Span,
-    /// Source span covering the version token (inner text, no quotes).
+    /// Source span covering the text of [`Self::version`] (inner text, no quotes).
     pub version_span: Span,
     /// Whether this dependency belongs to a dev / test group.
     pub dev: bool,
@@ -66,6 +70,12 @@ pub struct Dependency {
     /// overwrite [`Self::resolved_version`], so this field keeps what the
     /// catalog entry really asks for. `None` for any other dependency.
     pub catalog_spec: Option<String>,
+    /// Whether the manifest names a local or git source outside the version.
+    ///
+    /// Cargo keeps the source in separate `path` / `git` keys, so
+    /// [`Self::version`] alone cannot tell such a dependency from a registry
+    /// one. `false` for ecosystems that write the source in the version string.
+    pub local_source: bool,
 }
 
 /// A half-open byte range within a single source line.
@@ -119,6 +129,7 @@ impl Dependency {
     ///     resolved_version: Some("1.0.196".into()),
     ///     has_additional_version_constraints: false,
     ///     catalog_spec: None,
+    ///     local_source: false,
     /// };
     /// assert_eq!(dep.effective_version(), "1.0.196");
     /// ```
@@ -133,6 +144,53 @@ impl Dependency {
     pub fn declared_spec(&self) -> &str {
         self.catalog_spec.as_deref().unwrap_or(&self.version)
     }
+
+    /// Returns `true` when this dependency has no registry package to look up.
+    ///
+    /// The source is either written in the declared spec, such as `file:../lib`
+    /// or `workspace:*`, or named by separate manifest keys, such as Cargo's
+    /// `path` and `git`. Every provider and the registry fetches decide through
+    /// this method.
+    pub fn is_local(&self) -> bool {
+        self.local_source || is_local_dependency(self.declared_spec())
+    }
+}
+
+/// Returns `true` when the spec string `version` names no registry package.
+///
+/// That is a local path, git repository, or URL source rather than a registry
+/// version string. This only inspects the string, so it misses a source named
+/// by separate manifest keys: callers holding a [`Dependency`] must use
+/// [`Dependency::is_local`].
+///
+/// The following prefixes are recognised as local/non-registry sources:
+/// `./`, `../`, `/`, `file:`, `git+`, `git@`, `git:`, `https://`, `http://`,
+/// `github:`, `gitlab:`, `bitbucket:`, `workspace:`, `link:`, `portal:`.
+///
+/// An `npm:` spec is not local: it names a registry package, either another one
+/// (`npm:other@1`, an alias) or a tag or range of the declared one (`npm:latest`).
+pub(crate) fn is_local_dependency(version: &str) -> bool {
+    // Path-based dependencies
+    version.starts_with("./")
+        || version.starts_with("../")
+        || version.starts_with('/')
+        // File protocol (npm uses "file:" not "file://")
+        || version.starts_with("file:")
+        // Git dependencies
+        || version.starts_with("git+")
+        || version.starts_with("git@")
+        || version.starts_with("git:")
+        // URL-based (git repos)
+        || version.starts_with("https://")
+        || version.starts_with("http://")
+        // Platform shortcuts (npm/yarn)
+        || version.starts_with("github:")
+        || version.starts_with("gitlab:")
+        || version.starts_with("bitbucket:")
+        // Yarn/pnpm workspace protocols
+        || version.starts_with("workspace:")
+        || version.starts_with("link:")
+        || version.starts_with("portal:")
 }
 
 /// Trait implemented by every ecosystem-specific manifest parser.
