@@ -84,6 +84,7 @@ pub enum VersionStatus {
 ///     dev: false, optional: false, registry: None, resolved_version: None,
 ///     has_additional_version_constraints: false,
 ///     catalog_spec: None,
+///     local_source: false,
 /// };
 /// let info = VersionInfo { latest: Some("1.0.0".to_string()), ..Default::default() };
 /// let hint = create_inlay_hint(&dep, Some(&info), FileType::Cargo, DeprecatedFilter::default(), true).unwrap();
@@ -180,7 +181,7 @@ fn create_hint_label_and_tooltip(
     }
 
     // Handle local dependencies first (highest priority - no registry lookup needed)
-    if is_local_dependency(dep.declared_spec()) {
+    if is_local(dep) {
         let tooltip = format!(
             "**Local Dependency**\n\n\
             \"{dep_name}\" is a local/path dependency.\n\n\
@@ -502,6 +503,16 @@ pub fn is_local_dependency(version: &str) -> bool {
         || version.starts_with("portal:")
 }
 
+/// Returns `true` when `dep` has no registry package to look up.
+///
+/// The source is either written in the declared spec (see
+/// [`is_local_dependency`]) or named by separate manifest keys, such as Cargo's
+/// `path` and `git`. Hover, inlay hints, diagnostics and the background refresh
+/// all decide through this function.
+pub fn is_local(dep: &Dependency) -> bool {
+    dep.local_source || is_local_dependency(dep.declared_spec())
+}
+
 /// Strip PEP 440 pre-release suffixes from a version string
 /// Examples: "4.0a" → "4.0", "4.0a1" → "4.0", "4.0.0b2" → "4.0.0", "4.0rc1" → "4.0"
 fn strip_python_prerelease(version: &str) -> String {
@@ -805,6 +816,7 @@ mod tests {
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 
@@ -1833,6 +1845,7 @@ mod tests {
             resolved_version: Some(resolved.to_string()),
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 

@@ -27,7 +27,7 @@ use crate::cache::ReadCache;
 use crate::config::DeprecatedFilter;
 use crate::file_types::FileType;
 use crate::parsers::Dependency;
-use crate::providers::inlay_hints::{VersionStatus, compare_versions, is_local_dependency};
+use crate::providers::inlay_hints::{VersionStatus, compare_versions, is_local};
 use crate::registries::{TransitiveVuln, VersionInfo, Vulnerability, VulnerabilitySeverity};
 use crate::utils::fmt_truncate_string;
 use crate::vulnerabilities::cache::VulnerabilityCache;
@@ -95,7 +95,7 @@ pub async fn create_diagnostics(
 
         // Show informational diagnostic for local/path dependencies. An `npm:` spec
         // names a registry package, so it continues below.
-        if is_local_dependency(dep.declared_spec()) {
+        if is_local(dep) {
             diagnostics.push(create_local_dependency_diagnostic(dep));
             continue;
         }
@@ -802,6 +802,7 @@ mod tests {
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 

@@ -74,7 +74,7 @@ use crate::providers::code_actions::create_code_actions;
 use crate::providers::completion::{fmt_release_age, get_completions};
 use crate::providers::diagnostics::{PackageFilters, VulnSources, create_diagnostics};
 use crate::providers::document_links::create_document_links;
-use crate::providers::inlay_hints::{create_inlay_hint, is_local_dependency};
+use crate::providers::inlay_hints::{create_inlay_hint, is_local};
 use crate::registries::cargo_sparse::CargoSparseRegistry;
 use crate::registries::crates_io::CratesIoRegistry;
 use crate::registries::go_proxy::GoProxyRegistry;
@@ -1080,6 +1080,11 @@ impl DepsyBackend {
         let mut direct_queries: Vec<VulnerabilityQuery> = Vec::new();
         let mut direct_query_keys: Vec<VulnCacheKey> = Vec::new();
         for dep in dependencies.iter() {
+            // A crate built from `path` or `git` is not the registry package OSV
+            // knows under that name.
+            if dep.local_source {
+                continue;
+            }
             let vuln_key = VulnCacheKey::for_dependency(ecosystem, dep);
             if vuln_cache.contains(&vuln_key) {
                 continue;
@@ -2095,7 +2100,7 @@ impl LanguageServer for DepsyBackend {
         // Drop the lock before async call
         drop(doc);
 
-        let content = if is_local_dependency(dep.declared_spec()) {
+        let content = if is_local(&dep) {
             format_local_hover_content(dep_name, &doc_transitive_vulns)
         } else if is_package_ignored(dep_name, &ignored_packages(&self.config)) {
             // Never looked up, so registry data cached before the package was ignored can
@@ -2306,6 +2311,7 @@ mod tests {
             resolved_version: resolved.map(str::to_string),
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 

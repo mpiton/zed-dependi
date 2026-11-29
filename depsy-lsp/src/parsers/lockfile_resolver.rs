@@ -257,6 +257,7 @@ version = "0.0.1"
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 

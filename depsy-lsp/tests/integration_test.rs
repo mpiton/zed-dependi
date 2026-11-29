@@ -189,6 +189,7 @@ fn test_inlay_hint_generation() {
         resolved_version: None,
         has_additional_version_constraints: false,
         catalog_spec: None,
+        local_source: false,
     };
 
     let info_up_to_date = VersionInfo {
@@ -231,6 +232,7 @@ fn test_inlay_hint_generation() {
         resolved_version: None,
         has_additional_version_constraints: false,
         catalog_spec: None,
+        local_source: false,
     };
 
     let info_outdated = VersionInfo {

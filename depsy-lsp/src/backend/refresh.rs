@@ -29,7 +29,7 @@ use crate::config::is_package_ignored;
 use crate::file_types::FileType;
 use crate::parsers::Dependency;
 use crate::parsers::lockfile_graph::LockfileGraph;
-use crate::providers::inlay_hints::is_local_dependency;
+use crate::providers::inlay_hints::is_local;
 use crate::vulnerabilities::cache::VulnCacheKey;
 use crate::vulnerabilities::npm_alias_package;
 
@@ -112,10 +112,7 @@ impl ProcessingContext {
                 // than the one this pass would fetch.
                 let is_renamed = npm_alias_package(doc.file_type.to_ecosystem(), dep)
                     .is_some_and(|package| package != &*dep.name);
-                if is_local_dependency(dep.declared_spec())
-                    || is_renamed
-                    || is_package_ignored(&dep.name, &ignored)
-                {
+                if is_local(dep) || is_renamed || is_package_ignored(&dep.name, &ignored) {
                     continue;
                 }
                 targets

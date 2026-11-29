@@ -361,6 +361,7 @@ fn extract_dependencies(content: &str, properties: &HashMap<String, String>) -> 
                                 resolved_version,
                                 has_additional_version_constraints: false,
                                 catalog_spec: None,
+                                local_source: false,
                             });
                         }
                     }

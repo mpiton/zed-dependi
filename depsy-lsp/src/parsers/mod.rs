@@ -66,6 +66,12 @@ pub struct Dependency {
     /// overwrite [`Self::resolved_version`], so this field keeps what the
     /// catalog entry really asks for. `None` for any other dependency.
     pub catalog_spec: Option<String>,
+    /// Whether the manifest names a local or git source outside the version.
+    ///
+    /// Cargo keeps the source in separate `path` / `git` keys, so
+    /// [`Self::version`] alone cannot tell such a dependency from a registry
+    /// one. `false` for ecosystems that write the source in the version string.
+    pub local_source: bool,
 }
 
 /// A half-open byte range within a single source line.
@@ -119,6 +125,7 @@ impl Dependency {
     ///     resolved_version: Some("1.0.196".into()),
     ///     has_additional_version_constraints: false,
     ///     catalog_spec: None,
+    ///     local_source: false,
     /// };
     /// assert_eq!(dep.effective_version(), "1.0.196");
     /// ```

@@ -14,6 +14,7 @@ use tower_lsp::lsp_types::*;
 
 use crate::cache::ReadCache;
 use crate::parsers::Dependency;
+use crate::providers::inlay_hints::is_local;
 
 /// Returns an <code>[fmt::Display] + [fmt::Debug]</code> implementation
 /// which formats a release date as a human-readable age string.
@@ -106,6 +107,10 @@ pub async fn get_completions(
     let dep = dependencies
         .iter()
         .find(|d| d.version_span.contains_lsp_position(&position))?;
+    // Registry versions make no sense on a path or git source.
+    if is_local(dep) {
+        return None;
+    }
 
     let cache_key = cache_key_fn(&dep.name);
     let version_info = cache.get_stale(&cache_key).await?;
@@ -207,6 +212,7 @@ mod tests {
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 

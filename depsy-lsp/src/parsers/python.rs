@@ -204,6 +204,7 @@ fn parse_requirement_line(line: &str, line_num: u32, dev: bool) -> Option<Depend
         resolved_version: None,
         has_additional_version_constraints: parsed.has_additional_version_constraints,
         catalog_spec: None,
+        local_source: false,
     })
 }
 
@@ -365,6 +366,7 @@ fn parse_pep621_deps(dom: &Node, line_ranges: &[TextRange], deps: &mut Vec<Depen
             resolved_version: None,
             has_additional_version_constraints,
             catalog_spec: None,
+            local_source: false,
         });
     }
 }
@@ -406,6 +408,7 @@ fn parse_pep621_optional(dom: &Node, line_ranges: &[TextRange], deps: &mut Vec<D
                 resolved_version: None,
                 has_additional_version_constraints,
                 catalog_spec: None,
+                local_source: false,
             });
         }
     }
@@ -448,6 +451,7 @@ fn parse_poetry_main(dom: &Node, line_ranges: &[TextRange], deps: &mut Vec<Depen
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         });
     }
 }
@@ -485,6 +489,7 @@ fn parse_poetry_dev_legacy(dom: &Node, line_ranges: &[TextRange], deps: &mut Vec
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         });
     }
 }
@@ -536,6 +541,7 @@ fn parse_poetry_groups(dom: &Node, line_ranges: &[TextRange], deps: &mut Vec<Dep
                 resolved_version: None,
                 has_additional_version_constraints: false,
                 catalog_spec: None,
+                local_source: false,
             });
         }
     }
@@ -578,6 +584,7 @@ fn parse_pep735_groups(dom: &Node, line_ranges: &[TextRange], deps: &mut Vec<Dep
                 resolved_version: None,
                 has_additional_version_constraints,
                 catalog_spec: None,
+                local_source: false,
             });
         }
     }
@@ -625,6 +632,7 @@ fn parse_hatch_envs(envs_node: &Node, line_ranges: &[TextRange], deps: &mut Vec<
                     resolved_version: None,
                     has_additional_version_constraints,
                     catalog_spec: None,
+                    local_source: false,
                 });
             }
         }

@@ -20,7 +20,7 @@ use crate::cache::ReadCache;
 use crate::file_types::FileType;
 use crate::parsers::Dependency;
 use crate::parsers::npm_lock::npm_spec_range;
-use crate::providers::inlay_hints::{VersionStatus, compare_versions};
+use crate::providers::inlay_hints::{VersionStatus, compare_versions, is_local};
 use crate::providers::version_edit::render_version_update;
 
 /// Classification of a semantic-version bump.
@@ -243,6 +243,10 @@ async fn create_update_action(
     file_type: FileType,
     cache_key_fn: impl Fn(&str) -> String,
 ) -> Option<CodeActionOrCommand> {
+    // Cached data under this name describes a registry package, not the local one.
+    if is_local(dep) {
+        return None;
+    }
     let dep_name = &*dep.name;
     let cache_key = cache_key_fn(dep_name);
     let version_info = cache.get(&cache_key).await?;
@@ -369,7 +373,7 @@ async fn create_update_all_action(
         let Some(version_info) = version_info else {
             continue;
         };
-        if catalog_pins.get(dep.name.as_str()).is_some_and(|n| *n > 1) {
+        if catalog_pins.get(dep.name.as_str()).is_some_and(|n| *n > 1) || is_local(dep) {
             continue;
         }
         if let VersionStatus::UpdateAvailable(new_version) =
@@ -454,6 +458,7 @@ mod tests {
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         }
     }
 
@@ -504,6 +509,57 @@ mod tests {
             }
             _ => panic!("Expected CodeAction"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_no_update_action_for_local_source() {
+        // Another manifest can cache a registry crate of the same name.
+        let cache = MemoryCache::new();
+        for name in ["foo", "bar"] {
+            cache
+                .insert(
+                    format!("test:{name}"),
+                    VersionInfo {
+                        latest: Some("2.0.0".to_string()),
+                        ..Default::default()
+                    },
+                )
+                .await;
+        }
+
+        let deps: Vec<Dependency> = [("foo", 5), ("bar", 6)]
+            .into_iter()
+            .map(|(name, line)| Dependency {
+                local_source: true,
+                ..create_test_dependency(name, "1.0.0", line)
+            })
+            .collect();
+        let uri = Url::parse("file:///test/Cargo.toml").unwrap();
+        let range = Range {
+            start: Position {
+                line: 0,
+                character: 0,
+            },
+            end: Position {
+                line: 10,
+                character: 0,
+            },
+        };
+
+        let actions = create_code_actions(
+            &deps,
+            &cache,
+            &uri,
+            range,
+            FileType::Cargo,
+            |name| format!("test:{name}"),
+            &[],
+            None,
+            None,
+        )
+        .await;
+
+        assert!(actions.is_empty(), "local crates got {actions:?}");
     }
 
     #[tokio::test]

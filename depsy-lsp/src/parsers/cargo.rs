@@ -196,15 +196,25 @@ fn parse_dependency(
                 resolved_version: None,
                 has_additional_version_constraints: false,
                 catalog_spec: None,
+                local_source: false,
             })
         }
         Node::Table(table) => {
             let package_node = table.get("package");
             let package_str = package_node.as_ref().and_then(Node::as_str);
 
+            // Cargo builds a `path` or `git` dependency from that source, and
+            // `version` only applies once the crate is published.
+            let source_node = table.get("path").or_else(|| table.get("git"));
+            let source_str = source_node.as_ref().and_then(Node::as_str);
+
             // Inline table: name = { version = "1.0.0", ... }
-            let version_node = table.get("version")?;
-            let version_str = version_node.as_str()?;
+            // Without `version`, the source value stands in so hints have an anchor.
+            let version_node = table.get("version");
+            let version_str = version_node
+                .as_ref()
+                .and_then(Node::as_str)
+                .or(source_str)?;
 
             let optional = table
                 .get("optional")
@@ -238,6 +248,7 @@ fn parse_dependency(
                 resolved_version: None,
                 has_additional_version_constraints: false,
                 catalog_spec: None,
+                local_source: source_str.is_some(),
             })
         }
         _ => None,
@@ -307,6 +318,7 @@ fn line_range_position(haystack: &[TextRange], needle: TextRange) -> Option<usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::inlay_hints::is_local;
 
     #[test]
     fn test_simple_dependency() {
@@ -607,5 +619,48 @@ version = "0.12"
         assert_eq!(reqwest.name_span.line, 16);
         assert_eq!(reqwest.version_span.line, 17);
         assert_eq!(span_text(content, &reqwest.version_span), "0.12");
+    }
+
+    #[test]
+    fn test_path_dependency_with_version_is_local() {
+        let content = "[dependencies]\nmy-crate = { version = \"*\", path = \"../my-crate\" }\n";
+        let deps = CargoParser::new().parse(content);
+        assert_eq!(deps.len(), 1);
+        assert!(is_local(&deps[0]), "path dependency sent to the registry");
+        assert_eq!(span_text(content, &deps[0].version_span), "*");
+    }
+
+    #[test]
+    fn test_path_dependency_without_version_is_kept() {
+        // No `./` prefix: the path string alone does not look like a local spec.
+        let content = "[dependencies]\nmy-crate = { path = \"crates/my-crate\" }\n";
+        let deps = CargoParser::new().parse(content);
+        assert_eq!(deps.len(), 1, "path-only dependency dropped by the parser");
+        assert!(is_local(&deps[0]));
+        // The hint has no version literal to sit on, so it anchors on the path.
+        assert_eq!(span_text(content, &deps[0].version_span), "crates/my-crate");
+    }
+
+    #[test]
+    fn test_git_dependency_is_local() {
+        let content = r#"
+[dependencies]
+with-version = { git = "https://example.com/a.git", version = "1.0" }
+git-only = { git = "https://example.com/b.git", branch = "main" }
+
+[dependencies.sub-table]
+path = "../sub-table"
+"#;
+        let deps = CargoParser::new().parse(content);
+        assert_eq!(deps.len(), 3);
+        assert!(deps.iter().all(is_local));
+    }
+
+    #[test]
+    fn test_registry_dependency_is_not_local() {
+        let content = "[dependencies]\nserde = { version = \"1.0\", features = [\"derive\"] }\n";
+        let deps = CargoParser::new().parse(content);
+        assert_eq!(deps.len(), 1);
+        assert!(!is_local(&deps[0]));
     }
 }

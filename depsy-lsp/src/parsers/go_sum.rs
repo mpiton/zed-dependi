@@ -311,6 +311,7 @@ github.com/foo/bar v1.0.0
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         };
         assert_eq!(
             resolver.resolve_version(&dep_with_match, &graph),
@@ -379,6 +380,7 @@ github.com/foo/bar v1.0.0
             resolved_version: None,
             has_additional_version_constraints: false,
             catalog_spec: None,
+            local_source: false,
         };
         // Two identical entries collapse to one unique candidate → return it.
         assert_eq!(
