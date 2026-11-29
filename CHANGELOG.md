@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   link. `depsy-lsp scan` leaves these crates out of its OSV.dev queries too.
   Vulnerable crates that such a dependency pulls in through `Cargo.lock` are
   still reported on its line.
+- Bumped `rusqlite` from 0.42 to 0.43 and refreshed the language server,
+  extension and fuzz lockfiles. `scheduled-thread-pool` stays at 0.2.7 in the
+  language server lockfile: 0.2.8 pulls in `parking_lot` 0.13, which needs
+  Rust 1.95 while the crate declares 1.94.
 
 ### Fixed
 
